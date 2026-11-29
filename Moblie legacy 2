@@ -39,7 +39,7 @@ local FORCE_PER_MASS = 120
 -- =====================================================================
 --  TOC DO THEO DUONG DUA (cua cong / nguoi that)
 -- =====================================================================
-local A_LAT_MAX            = 220   
+local A_LAT_MAX            = 210   
 local DECEL_PLAN           = 35    
 local PROFILE_DS           = 4     
 local CURV_HALF_WIN        = 6     
