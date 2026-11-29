@@ -1444,7 +1444,7 @@ end
 
 task.delay(3, function()
     setLag()
-    setHide(true)
+    setHide(false)   -- tắt auto ẩn vật thể để đo lại RAM nền
 end)
 
 -- ===================== AUTO START + WATCHDOG =====================
@@ -1544,12 +1544,15 @@ task.delay(2, function()
 end)
 
 -- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
-local MEM_LIMIT_MB  = 1800     -- 4GB VIP: rejoin khi vượt ~70% RAM khả dụng cho Roblox
-local MAX_RUN_MIN   = 45       -- chạy quá 45 phút thì rejoin cho chắc
+local MEM_LIMIT_MB  = 3000     -- trên mức nền ~2050 một khoảng
+local MAX_RUN_MIN   = 60
+local MIN_RUN_MIN   = 10       -- không rejoin vì RAM trong 10 phút đầu
+local HIGH_STREAK   = 3        -- phải vượt ngưỡng 3 lần liên tiếp (3 phút) mới rejoin
 local startClock = os.clock()
 
 task.spawn(function()
     local Stats = game:GetService("Stats")
+    local streak = 0
     while alive() do
         task.wait(60)
         local mb = math.floor(Stats:GetTotalMemoryUsageMb())
@@ -1557,13 +1560,15 @@ task.spawn(function()
             appendfile("race_mem.log", string.format("%s | MB=%d | vong=%d | %s\n",
                 os.date("%H:%M:%S"), mb, cycles, lbStatus and lbStatus.Text or ""))
         end)
-        local tooHigh = mb > MEM_LIMIT_MB
-        local tooLong = (os.clock() - startClock) / 60 > MAX_RUN_MIN
+        local minutes = (os.clock() - startClock) / 60
+        streak = (mb > MEM_LIMIT_MB) and (streak + 1) or 0
+        local tooHigh = streak >= HIGH_STREAK and minutes > MIN_RUN_MIN
+        local tooLong = minutes > MAX_RUN_MIN
         if (tooHigh or tooLong) and not userStopped then
             status("Rejoin de giai phong RAM...")
             running = false
             task.wait(3)
-            pcall(function() cleanConstraints() end)
+            pcall(cleanConstraints)
             pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, lp) end)
             task.wait(30)
         end
