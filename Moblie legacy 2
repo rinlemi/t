@@ -1,4 +1,4 @@
--- ===== BUOC 1: CHAN CHAY CHONG ====== =
+-- ===== BUOC 1: CHAN CHAY CHONG =====
 local env = getgenv()
 if env.RACE_KILL then pcall(env.RACE_KILL) end
 env.RACE_GEN = (env.RACE_GEN or 0) + 1
@@ -1345,7 +1345,7 @@ local function mainLoop()
     status(stopReason or "Da dung")
 end
 
--- ===================== BUOC 2: GIAM LAG + AN VAT THE =====================
+-- ===================== BUOC 2: GIAM LAG + AN VAT THE (tu bat, nhe RAM) =====================
 local Lighting = game:GetService("Lighting")
 local hideOn, hideGen, hideConn = false, 0, nil
 
@@ -1373,7 +1373,8 @@ local function setHide(on)
     hideOn = on
     if hideConn then hideConn:Disconnect() hideConn = nil end
     if not on then return end
-    -- KHONG nghe DescendantAdded: chi quet 1 lan
+    -- Part moi: an ngay, khong xep hang, khong luu gia tri goc -> khong ton RAM
+    hideConn = workspace.DescendantAdded:Connect(function(d) pcall(hideOne, d) end)
     task.spawn(function()
         local n = 0
         for _, d in ipairs(workspace:GetDescendants()) do
@@ -1443,11 +1444,11 @@ end
 
 task.delay(3, function()
     setLag()
-    setHide(true)   -- an vat the 1 lan
+    setHide(false)   -- tắt auto ẩn vật thể để đo lại RAM nền
 end)
 
 -- ===================== AUTO START + WATCHDOG =====================
-local IDLE_LIMIT   = 120
+local IDLE_LIMIT   = 120   -- đứng im quá bấy nhiêu giây thì coi là lỗi
 local userStopped  = false
 local loopAlive    = false
 
@@ -1494,6 +1495,7 @@ if btnStop then
     end)
 end
 
+-- Reset nhân vật rồi chạy lại
 local function recover()
     status("LOI: dung im lau, reset...")
     running = false
@@ -1509,7 +1511,7 @@ local function recover()
     repeat task.wait(0.5) until (lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
         and lp.Character:FindFirstChildOfClass("Humanoid") and lp.Character.Humanoid.Health > 0)
         or os.clock() - t2 > 20
-    task.wait(8)
+    task.wait(8)  -- chờ game load lại nhân vật + UI
     if not userStopped then
         status("Chay lai sau reset")
         startLoop()
@@ -1536,15 +1538,16 @@ task.spawn(function()
     end
 end)
 
+-- Tự chạy khi load script
 task.delay(2, function()
     if not userStopped then startLoop() end
 end)
 
 -- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
-local MEM_LIMIT_MB  = 2300
+local MEM_LIMIT_MB  = 2300     -- trên mức nền ~2050 một khoảng
 local MAX_RUN_MIN   = 28
-local MIN_RUN_MIN   = 10
-local HIGH_STREAK   = 3
+local MIN_RUN_MIN   = 10       -- không rejoin vì RAM trong 10 phút đầu
+local HIGH_STREAK   = 3        -- phải vượt ngưỡng 3 lần liên tiếp (3 phút) mới rejoin
 local startClock = os.clock()
 
 task.spawn(function()
