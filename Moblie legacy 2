@@ -8,8 +8,8 @@ local SPEED      = 210
 local MAX_SAFE_SPEED = 350
 
 local SPEED_RANDOM   = true
-local RAND_MIN       = 240
-local RAND_MAX       = 260
+local RAND_MIN       = 270
+local RAND_MAX       = 290
 local RAND_STEP      = 10
 local RAND_MIN_DIFF  = 20
 
@@ -39,12 +39,12 @@ local FORCE_PER_MASS = 120
 -- =====================================================================
 --  TOC DO THEO DUONG DUA (cua cong / nguoi that)
 -- =====================================================================
-local A_LAT_MAX            = 170   
+local A_LAT_MAX            = 200   
 local DECEL_PLAN           = 35    
 local PROFILE_DS           = 4     
 local CURV_HALF_WIN        = 6     
 local USE_RECORDED_PROFILE = true  
-local PROFILE_STRENGTH     = 0.35  
+local PROFILE_STRENGTH     = 0.2  
 local PROFILE_SMOOTH       = 100   
 local PROFILE_FLOOR        = 0.5
 
