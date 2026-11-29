@@ -1,4 +1,4 @@
--- ===== BUOC 1: CHAN CHAY CHONG =====
+-- ===== BUOC 1: CHAN CHAY CHONG ====== =
 local env = getgenv()
 if env.RACE_KILL then pcall(env.RACE_KILL) end
 env.RACE_GEN = (env.RACE_GEN or 0) + 1
