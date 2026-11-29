@@ -1,128 +1,99 @@
+
 if not game:IsLoaded() then game.Loaded:Wait() end
 task.wait(5)
-local userStopped  = false
-local loopAlive    = false
-
-local function cleanConstraints()
-    local _, seat = findCar()
-    local root = seat and (seat.AssemblyRootPart or seat)
-    if root then
-        for _, n in ipairs({"RaceLinearVelocity", "RaceAlignOrientation", "RaceAttachment"}) do
-            local o = root:FindFirstChild(n)
-            if o then pcall(function() o:Destroy() end) end
-        end
-    end
-end
-
-local function startLoop()
-    if loopAlive or #pts < 2 then return end
-    running = true
-    loopAlive = true
-    task.spawn(function()
-        pcall(mainLoop)
-        loopAlive = false
-    end)
-end
-
-if btnStop then
-    btnStop.MouseButton1Click:Connect(function()
-        if running or loopAlive then
-            userStopped = true
-            running = false
-            btnStop.Text = "START"
-            btnStop.BackgroundColor3 = Color3.fromRGB(40, 150, 70)
-            status("Dang dung...")
-            task.spawn(function()
-                task.wait(3)
-                cleanConstraints()
-                status("Da dung")
-            end)
-        else
-            userStopped = false
-            btnStop.Text = "STOP"
-            btnStop.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
-            startLoop()
-        end
-    end)
-end
-
--- Reset nhân vật rồi chạy lại
-local function recover()
-    status("LOI: dung im lau, reset...")
-    running = false
-    local t = os.clock()
-    while loopAlive and os.clock() - t < 30 do task.wait(0.5) end
-    cleanConstraints()
-
-    pcall(function()
-        local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-        if hum then hum.Health = 0 end
-    end)
-    local t2 = os.clock()
-    repeat task.wait(0.5) until (lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-        and lp.Character:FindFirstChildOfClass("Humanoid") and lp.Character.Humanoid.Health > 0)
-        or os.clock() - t2 > 20
-    task.wait(8)  -- chờ game load lại nhân vật + UI
-    if not userStopped then
-        status("Chay lai sau reset")
-        startLoop()
-    end
-end
-
-task.spawn(function()
-    local lastPos, lastMove, lastCycles = nil, os.clock(), cycles
-    while alive() and task.wait(5) do
-        if running and not userStopped then
-            local _, seat = findCar()
-            local part = (seat and (seat.AssemblyRootPart or seat))
-                or (lp.Character and lp.Character:FindFirstChild("HumanoidRootPart"))
-            local pos = part and part.Position
-            if pos and (not lastPos or (pos - lastPos).Magnitude > 3) or cycles ~= lastCycles then
-                lastPos, lastMove, lastCycles = pos, os.clock(), cycles
-            elseif os.clock() - lastMove > IDLE_LIMIT then
-                lastMove = os.clock()
-                recover()
-            end
-        else
-            lastMove = os.clock()
-        end
-    end
+-- ===== BUOC 1: CHAN CHAY CHONG =====
+local env = getgenv()
+if env.RACE_KILL then pcall(env.RACE_KILL) end
+env.RACE_GEN = (env.RACE_GEN or 0) + 1
+local myGen = env.RACE_GEN
+local function alive() return env.RACE_GEN == myGen end
+pcall(function()
+    local o = ((gethui and gethui()) or game:GetService("CoreGui")):FindFirstChild("RacePlayback")
+    if o then o:Destroy() end
 end)
 
--- Tự chạy khi load script
-task.delay(2, function()
-    if not userStopped then startLoop() end
-end)
+local Players    = game:GetService("Players")
+local RS         = game:GetService("RunService")
+local lp         = Players.LocalPlayer
+local pg         = lp:WaitForChild("PlayerGui")
 
--- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
-local MEM_LIMIT_MB  = 2300     -- trên mức nền ~2050 một khoảng
-local MAX_RUN_MIN   = 28
-local MIN_RUN_MIN   = 10       -- không rejoin vì RAM trong 10 phút đầu
-local HIGH_STREAK   = 3        -- phải vượt ngưỡng 3 lần liên tiếp (3 phút) mới rejoin
-local startClock = os.clock()
+local FILE       = "race_path.lua"
+local SPEED      = 210
+local MAX_SAFE_SPEED = 350
 
-task.spawn(function()
-    local Stats = game:GetService("Stats")
-    local streak = 0
-    while alive() do
-        task.wait(60)
-        local mb = math.floor(Stats:GetTotalMemoryUsageMb())
-        pcall(function()
-            appendfile("race_mem.log", string.format("%s | MB=%d | vong=%d | %s\n",
-                os.date("%H:%M:%S"), mb, cycles, lbStatus and lbStatus.Text or ""))
-        end)
-        local minutes = (os.clock() - startClock) / 60
-        streak = (mb > MEM_LIMIT_MB) and (streak + 1) or 0
-        local tooHigh = streak >= HIGH_STREAK and minutes > MIN_RUN_MIN
-        local tooLong = minutes > MAX_RUN_MIN
-        if (tooHigh or tooLong) and not userStopped then
-            status("Rejoin de giai phong RAM...")
-            running = false
-            task.wait(3)
-            pcall(cleanConstraints)
-            pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, lp) end)
-            task.wait(30)
-        end
-    end
-end)
--- 1
+local SPEED_RANDOM   = true
+local RAND_MIN       = 300
+local RAND_MAX       = 320
+local RAND_STEP      = 10
+local RAND_MIN_DIFF  = 20
+
+-- =====================================================================
+--  MO HINH XE (gia toc / phanh / do giat)
+-- =====================================================================
+local ACCEL_MAX      = 40      
+local BRAKE_MAX      = 70      
+local COAST_BASE     = 4       
+local COAST_QUAD     = 0.00015 
+local VMAX_MUL       = 2.0     
+local JERK_UP        = 70      
+local JERK_DOWN      = 150     
+local JERK_BRAKE     = 180     
+local THR_UP, THR_DN = 2.5, 3.0  
+local BRK_UP, BRK_DN = 5.0, 6.0  
+local SPEED_KP       = 1.2     
+local PREVIEW_TIME   = 0.15    
+local REACTION_MIN, REACTION_MAX = 0.15, 0.45  
+local GEAR_SHIFTS    = {45, 80, 115, 150, 185, 220} 
+local SHIFT_CUT_MIN, SHIFT_CUT_MAX = 0.10, 0.18      
+local SHIFT_CUT_FACTOR = 0.2   
+local SYNC_DEAD      = 30      
+local SYNC_RATE      = 1.5
+local FORCE_PER_MASS = 120     
+
+-- =====================================================================
+--  TOC DO THEO DUONG DUA (cua cong / nguoi that)
+-- =====================================================================
+local A_LAT_MAX            = 230   
+local DECEL_PLAN           = 35    
+local PROFILE_DS           = 4     
+local CURV_HALF_WIN        = 6     
+local USE_RECORDED_PROFILE = true  
+local PROFILE_STRENGTH     = 0.1  
+local PROFILE_SMOOTH       = 100   
+local PROFILE_FLOOR        = 0.5
+
+-- =====================================================================
+--  SU KIEN NGAU NHIEN
+-- =====================================================================
+local EVENTS_ENABLED = true
+local EVENT_GAP_MIN, EVENT_GAP_MAX = 6, 14
+local LIFT_CHANCE    = 0.6                
+local LIFT_DEPTH_MIN, LIFT_DEPTH_MAX = 0.04, 0.10   
+local LIFT_DUR_MIN, LIFT_DUR_MAX     = 1.0, 2.2
+local TAP_LEVEL_MIN, TAP_LEVEL_MAX   = 0.30, 0.45   
+local TAP_DUR_MIN, TAP_DUR_MAX       = 0.15, 0.30
+
+-- =====================================================================
+--  PHIM BAM THAT
+-- =====================================================================
+local USE_KEY_S = false    -- TẮT HOÀN TOÀN TRÊN MOBILE ĐỂ TRÁNH LỖI
+local USE_KEY_W = false    
+local BRAKE_KEY_THRESHOLD = 0.25
+local BRAKE_KEY_MIN_SPEED = 25
+
+-- =====================================================================
+--  DANH LAI / DUONG DI
+-- =====================================================================
+local HUMAN_VARIATION = true
+local LOOKAHEAD_MUL_MIN, LOOKAHEAD_MUL_MAX = 0.95, 1.05
+local YAW_NOISE_AMP_MIN, YAW_NOISE_AMP_MAX = 0.5, 1.5   
+local SLOW_AMP_MIN, SLOW_AMP_MAX   = 0.01, 0.03
+local SLOW_FREQ_MIN, SLOW_FREQ_MAX = 0.15, 0.4
+
+local LANE_MAX        = 3.5    
+local LANE_CHANGE_MIN, LANE_CHANGE_MAX = 4, 9  
+local LANE_OMEGA      = 1.5    
+local LANE_MAX_VEL    = 3      
+local RACELINE_AMP    = 1.5    
+local RACELINE_K      = 250    
+local LAT_TOTAL_MAX   = 5      
