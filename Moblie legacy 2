@@ -1544,8 +1544,8 @@ task.delay(2, function()
 end)
 
 -- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
-local MEM_LIMIT_MB  = 2500     -- trên mức nền ~2050 một khoảng
-local MAX_RUN_MIN   = 60
+local MEM_LIMIT_MB  = 2300     -- trên mức nền ~2050 một khoảng
+local MAX_RUN_MIN   = 28
 local MIN_RUN_MIN   = 10       -- không rejoin vì RAM trong 10 phút đầu
 local HIGH_STREAK   = 3        -- phải vượt ngưỡng 3 lần liên tiếp (3 phút) mới rejoin
 local startClock = os.clock()
