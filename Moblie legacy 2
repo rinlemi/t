@@ -1337,7 +1337,7 @@ local function mainLoop()
         end
         if ok then
             cycles += 1
-            pcall(function() if lbCycle then lbCycle.Text = "So vong da xong: " .. cycles end end)
+            pcall(function() if lbCycle then lbCycle.Text = "So vong da xong: " .. cycles end)
         end
         task.wait(AFTER_CLOSE_WAIT)
     end
@@ -1345,7 +1345,7 @@ local function mainLoop()
     status(stopReason or "Da dung")
 end
 
--- ===================== BUOC 2: GIAM LAG + AN VAT THE (tu bat, nhe RAM) =====================
+-- ===================== BUOC 2: GIAM LAG + AN VAT THE (quet 1 lan, khong nghe DescendantAdded) =====================
 local Lighting = game:GetService("Lighting")
 local hideOn, hideGen, hideConn = false, 0, nil
 
@@ -1373,8 +1373,7 @@ local function setHide(on)
     hideOn = on
     if hideConn then hideConn:Disconnect() hideConn = nil end
     if not on then return end
-    -- Part moi: an ngay, khong xep hang, khong luu gia tri goc -> khong ton RAM
-    hideConn = workspace.DescendantAdded:Connect(function(d) pcall(hideOne, d) end)
+    -- KHONG nghe DescendantAdded: chi quet map 1 lan, khong ton RAM
     task.spawn(function()
         local n = 0
         for _, d in ipairs(workspace:GetDescendants()) do
@@ -1444,7 +1443,7 @@ end
 
 task.delay(3, function()
     setLag()
-    setHide(false)   -- tắt auto ẩn vật thể để đo lại RAM nền
+    setHide(true)   -- an vat the 1 lan, KHONG nghe DescendantAdded
 end)
 
 -- ===================== AUTO START + WATCHDOG =====================
