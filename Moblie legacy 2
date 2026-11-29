@@ -1,3 +1,14 @@
+-- ===== BUOC 1: CHAN CHAY CHONG =====
+local env = getgenv()
+if env.RACE_KILL then pcall(env.RACE_KILL) end
+env.RACE_GEN = (env.RACE_GEN or 0) + 1
+local myGen = env.RACE_GEN
+local function alive() return env.RACE_GEN == myGen end
+pcall(function()
+    local o = ((gethui and gethui()) or game:GetService("CoreGui")):FindFirstChild("RacePlayback")
+    if o then o:Destroy() end
+end)
+
 local Players    = game:GetService("Players")
 local RS         = game:GetService("RunService")
 local lp         = Players.LocalPlayer
@@ -529,6 +540,8 @@ end
 status(#pts >= 2 and (#pts .. " diem, " .. math.floor(TOTAL) .. " stud") or ("Khong doc duoc " .. FILE))
 
 local running = false
+-- ===== BUOC 1: hook kill =====
+env.RACE_KILL = function() running = false end
 
 local function findCar()
     local vf = workspace:FindFirstChild("Vehicles")
@@ -691,7 +704,6 @@ local function sit(seat)
         end
 
         if not hum.SeatPart then
-            -- Bỏ hoàn toàn VIM, chỉ dựa vào fireproximityprompt
             pcall(function() seat:Sit(hum) end)
             task.wait(0.5)
         end
@@ -1333,12 +1345,74 @@ local function mainLoop()
     status(stopReason or "Da dung")
 end
 
--- ===================== NUT XOA VAT THE + GIAM LAG =====================
+-- ===================== BUOC 2: GIAM LAG + AN VAT THE (tu bat, nhe RAM) =====================
 local Lighting = game:GetService("Lighting")
+local hideOn, hideGen, hideConn = false, 0, nil
+
+local function skip(d)
+    local vf = workspace:FindFirstChild("Vehicles")
+    if vf and d:IsDescendantOf(vf) then return true end
+    local ch = lp.Character
+    return ch ~= nil and d:IsDescendantOf(ch)
+end
+
+local function hideOne(d)
+    if d:IsA("BasePart") then
+        if not skip(d) then d.Transparency = 1 end
+    elseif d:IsA("Decal") or d:IsA("Texture") then
+        d.Transparency = 1
+    elseif d:IsA("SurfaceGui") or d:IsA("BillboardGui")
+        or d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
+        d.Enabled = false
+    end
+end
+
+local function setHide(on)
+    hideGen += 1
+    local my = hideGen
+    hideOn = on
+    if hideConn then hideConn:Disconnect() hideConn = nil end
+    if not on then return end
+    -- Part moi: an ngay, khong xep hang, khong luu gia tri goc -> khong ton RAM
+    hideConn = workspace.DescendantAdded:Connect(function(d) pcall(hideOne, d) end)
+    task.spawn(function()
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if hideGen ~= my or not alive() then return end
+            pcall(hideOne, d)
+            n += 1
+            if n % 300 == 0 then RS.Heartbeat:Wait() end
+        end
+    end)
+end
+
+local lagDone = false
+local function setLag()
+    if lagDone then return end
+    lagDone = true
+    pcall(function() Lighting.GlobalShadows = false end)
+    pcall(function() Lighting.FogEnd = 9e9 end)
+    for _, e in ipairs(Lighting:GetChildren()) do
+        if e:IsA("PostEffect") or e:IsA("Atmosphere") then pcall(function() e.Enabled = false end) end
+    end
+    pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    pcall(function()
+        local t = workspace:FindFirstChildOfClass("Terrain")
+        if t then t.Decoration = false; t.WaterWaveSize = 0 end
+    end)
+    pcall(function()
+        if workspace.StreamingEnabled then
+            workspace.StreamingMinRadius = 32
+            workspace.StreamingTargetRadius = 200
+        end
+    end)
+    task.spawn(function()
+        while alive() do task.wait(60) pcall(collectgarbage, "collect") end
+    end)
+end
 
 if panel then
-    panel.Size = UDim2.new(0, 170, 0, 176)   -- cao hơn để chứa 2 nút
-
+    panel.Size = UDim2.new(0, 170, 0, 176)
     local function smallBtn(y, text, color)
         local b = Instance.new("TextButton", panel)
         b.Size = UDim2.new(1, -12, 0, 24)
@@ -1352,139 +1426,26 @@ if panel then
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
         return b
     end
-
-    local btnHide = smallBtn(90,  "AN VAT THE: TAT", Color3.fromRGB(70, 70, 90))
-    local btnLag  = smallBtn(118, "GIAM LAG: TAT",   Color3.fromRGB(70, 70, 90))
-
-    -- ---------- AN VAT THE (bật/tắt, khôi phục được) ----------
-    local hideOn, hideGen = false, 0
-    local orig = setmetatable({}, {__mode = "k"})   -- nhớ giá trị gốc để khôi phục
-    local queue = {}
-    local hideConn
-
-    local function keepPart(p)
-        local char = lp.Character
-        if char and p:IsDescendantOf(char) then return true end
-        local car = findCar()
-        return car ~= nil and p:IsDescendantOf(car)
-    end
-
-    local function hideOne(d)
-        if d:IsA("BasePart") then
-            if not keepPart(d) then
-                if orig[d] == nil then orig[d] = d.Transparency end
-                d.Transparency = 1
-            end
-        elseif d:IsA("Decal") or d:IsA("Texture") then
-            if orig[d] == nil then orig[d] = d.Transparency end
-            d.Transparency = 1
-        elseif d:IsA("SurfaceGui") or d:IsA("BillboardGui") then
-            if orig[d] == nil then orig[d] = d.Enabled end
-            d.Enabled = false
-        elseif d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
-            if orig[d] == nil then orig[d] = d.Enabled end
-            d.Enabled = false
-        end
-    end
-
-    local function restoreAll()
-        local n = 0
-        for d, v in pairs(orig) do
-            if d.Parent then
-                pcall(function()
-                    if d:IsA("SurfaceGui") or d:IsA("BillboardGui")
-                        or d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
-                        d.Enabled = v
-                    else
-                        d.Transparency = v
-                    end
-                end)
-            end
-            orig[d] = nil
-            n += 1
-            if n % 300 == 0 then RS.Heartbeat:Wait() end
-        end
-    end
-
-    local function startHide()
-        hideGen += 1
-        local my = hideGen
-        queue = {}
-        hideConn = workspace.DescendantAdded:Connect(function(d) queue[#queue + 1] = d end)
-        task.spawn(function()
-            local n = 0
-            for _, d in ipairs(workspace:GetDescendants()) do
-                if hideGen ~= my then return end
-                pcall(hideOne, d)
-                n += 1
-                if n % 400 == 0 then RS.Heartbeat:Wait() end
-            end
-            local lastFull = os.clock()
-            while hideGen == my do
-                for _ = 1, 120 do
-                    local d = table.remove(queue)
-                    if not d then break end
-                    if d.Parent then pcall(hideOne, d) end
-                end
-                if os.clock() - lastFull > 30 then   -- quét lại thưa để vá sót
-                    lastFull = os.clock()
-                    local k = 0
-                    for _, d in ipairs(workspace:GetDescendants()) do
-                        if hideGen ~= my then return end
-                        pcall(hideOne, d)
-                        k += 1
-                        if k % 400 == 0 then RS.Heartbeat:Wait() end
-                    end
-                end
-                RS.Heartbeat:Wait()
-            end
-        end)
-    end
+    local ON, OFF = Color3.fromRGB(50, 150, 80), Color3.fromRGB(70, 70, 90)
+    local btnHide = smallBtn(90, "AN VAT THE: BAT", ON)
+    local btnLag  = smallBtn(118, "GIAM LAG: BAT", ON)
 
     btnHide.MouseButton1Click:Connect(function()
-        hideOn = not hideOn
-        if hideOn then
-            btnHide.Text = "AN VAT THE: BAT"
-            btnHide.BackgroundColor3 = Color3.fromRGB(50, 150, 80)
-            startHide()
-        else
-            hideGen += 1
-            if hideConn then hideConn:Disconnect() hideConn = nil end
-            queue = {}
-            btnHide.Text = "AN VAT THE: TAT"
-            btnHide.BackgroundColor3 = Color3.fromRGB(70, 70, 90)
-            task.spawn(restoreAll)
-        end
+        setHide(not hideOn)
+        btnHide.Text = hideOn and "AN VAT THE: BAT" or "AN VAT THE: TAT (rejoin de hien lai)"
+        btnHide.BackgroundColor3 = hideOn and ON or OFF
     end)
-
-    -- ---------- GIAM LAG (chạy 1 lần, nhẹ) ----------
-    local lagDone = false
     btnLag.MouseButton1Click:Connect(function()
-        if lagDone then return end
-        lagDone = true
-        pcall(function() Lighting.GlobalShadows = false end)
-        pcall(function() Lighting.FogEnd = 9e9 end)
-        for _, e in ipairs(Lighting:GetChildren()) do
-            if e:IsA("PostEffect") or e:IsA("Atmosphere") then pcall(function() e.Enabled = false end) end
-        end
-        pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
-        pcall(function()
-            local t = workspace:FindFirstChildOfClass("Terrain")
-            if t then t.Decoration = false; t.WaterWaveSize = 0 end
-        end)
-        pcall(function()
-            if workspace.StreamingEnabled then
-                workspace.StreamingMinRadius = 32
-                workspace.StreamingTargetRadius = 200
-            end
-        end)
-        task.spawn(function()
-            while true do task.wait(60) pcall(collectgarbage, "collect") end
-        end)
-        btnLag.Text = "GIAM LAG: DA BAT"
-        btnLag.BackgroundColor3 = Color3.fromRGB(50, 150, 80)
+        setLag()
+        btnLag.Text = "GIAM LAG: BAT"
+        btnLag.BackgroundColor3 = ON
     end)
 end
+
+task.delay(3, function()
+    setLag()
+    setHide(true)
+end)
 
 -- ===================== AUTO START + WATCHDOG =====================
 local IDLE_LIMIT   = 120   -- đứng im quá bấy nhiêu giây thì coi là lỗi
@@ -1559,7 +1520,7 @@ end
 
 task.spawn(function()
     local lastPos, lastMove, lastCycles = nil, os.clock(), cycles
-    while task.wait(5) do
+    while alive() and task.wait(5) do
         if running and not userStopped then
             local _, seat = findCar()
             local part = (seat and (seat.AssemblyRootPart or seat))
@@ -1580,4 +1541,31 @@ end)
 -- Tự chạy khi load script
 task.delay(2, function()
     if not userStopped then startLoop() end
+end)
+
+-- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
+local MEM_LIMIT_MB  = 1800     -- 4GB VIP: rejoin khi vượt ~70% RAM khả dụng cho Roblox
+local MAX_RUN_MIN   = 45       -- chạy quá 45 phút thì rejoin cho chắc
+local startClock = os.clock()
+
+task.spawn(function()
+    local Stats = game:GetService("Stats")
+    while alive() do
+        task.wait(60)
+        local mb = math.floor(Stats:GetTotalMemoryUsageMb())
+        pcall(function()
+            appendfile("race_mem.log", string.format("%s | MB=%d | vong=%d | %s\n",
+                os.date("%H:%M:%S"), mb, cycles, lbStatus and lbStatus.Text or ""))
+        end)
+        local tooHigh = mb > MEM_LIMIT_MB
+        local tooLong = (os.clock() - startClock) / 60 > MAX_RUN_MIN
+        if (tooHigh or tooLong) and not userStopped then
+            status("Rejoin de giai phong RAM...")
+            running = false
+            task.wait(3)
+            pcall(function() cleanConstraints() end)
+            pcall(function() game:GetService("TeleportService"):Teleport(game.PlaceId, lp) end)
+            task.wait(30)
+        end
+    end
 end)
