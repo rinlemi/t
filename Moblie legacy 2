@@ -16,6 +16,43 @@ local RS         = game:GetService("RunService")
 local lp         = Players.LocalPlayer
 local pg         = lp:WaitForChild("PlayerGui")
 
+-- ===== ANTI-AFK =====
+pcall(function()
+    -- tắt các listener kick của game nếu executor hỗ trợ
+    if getconnections then
+        for _, c in ipairs(getconnections(lp.Idled)) do
+            pcall(function() c:Disable() end)
+        end
+    end
+end)
+
+local VirtualUser = game:GetService("VirtualUser")
+local idleConn = lp.Idled:Connect(function()
+    if not alive() then return end
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new(0, 0))
+    end)
+end)
+
+-- dự phòng: cứ 4 phút gửi một cú nhúc nhích nhẹ, không đợi Idled
+task.spawn(function()
+    local VIMs = game:GetService("VirtualInputManager")
+    while alive() do
+        task.wait(240)
+        if not alive() then break end
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new(0, 0))
+        end)
+        pcall(function()
+            local cam = workspace.CurrentCamera.ViewportSize
+            VIMs:SendMouseMoveEvent(cam.X / 2, cam.Y / 2, game)
+        end)
+    end
+    pcall(function() idleConn:Disconnect() end)
+end)
+
 local FILE       = "race_path.lua"
 local SPEED      = 210
 local MAX_SAFE_SPEED = 350
