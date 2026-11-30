@@ -590,71 +590,62 @@ local function isVehicleMenuOpen()
 end
 
 local function spawnCar()
-    if not isVehicleMenuOpen() then
-        status("Mo menu xe...")
-        local menuVehicle = P(pg, "MainUI", "MainFrame", "Menu", "Vehicle")
-        if menuVehicle then
-            click(menuVehicle)
-            local t = os.clock()
-            while os.clock() - t < 5 do
-                if isVehicleMenuOpen() then break end
-                task.wait(0.25)
-            end
-            task.wait(0.5)
-        else
-            print("   ⚠️ Không tìm thấy Menu.Vehicle")
-            return nil
-        end
-    end
+    -- chờ UI chính sẵn sàng sau rejoin
+    local ready = waitFor(function()
+        return P(pg, "MainUI", "MainFrame", "Menu", "Vehicle")
+    end, 30)
+    if not ready then print("   ⚠️ Không tìm thấy Menu.Vehicle") return nil end
 
-    if VEHICLE_NAME ~= "" then
-        local list = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "ListPane", "VehicleList")
-        if list then
-            local veh = list:FindFirstChild(VEHICLE_NAME)
-            if veh then
-                print("   🚗 Chọn xe:", VEHICLE_NAME)
-                click(veh)
-                task.wait(0.8)
-            end
-        end
-    end
-
-    status("Click Spawn...")
-    task.wait(0.3)
-
-    local spawnBtn = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "Hero", "Acts", "Spawn")
-    if not spawnBtn then
+    local function findSpawnBtn()
+        local b = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "Hero", "Acts", "Spawn")
+        if b and shown(b) and b.AbsoluteSize.X > 5 then return b end
         local selV = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle")
         if selV then
             for _, v in ipairs(selV:GetDescendants()) do
-                if v:IsA("GuiButton") and v.Visible and v.AbsoluteSize.X > 20 then
+                if v:IsA("GuiButton") and shown(v) and v.AbsoluteSize.X > 20 then
                     local n = v.Name:lower()
                     local t = (v:IsA("TextButton") and v.Text or ""):lower()
-                    if n:find("spawn") or t:find("spawn") then
-                        spawnBtn = v
-                        break
-                    end
+                    if n:find("spawn") or t:find("spawn") then return v end
                 end
             end
         end
     end
 
-    if not spawnBtn then
-        print("   ❌ Không tìm thấy nút Spawn")
-        return nil
-    end
+    for attempt = 1, 4 do
+        if not running then return nil end
 
-    click(spawnBtn)
-    status("Cho xe spawn...")
-    task.wait(2)
-
-    return waitFor(function()
-        local c, s = findCar()
-        if c then
-            print("   ✅ Xe đã spawn:", c:GetFullName())
-            return {c, s}
+        -- 1) mở menu xe và chờ nó hiện thật
+        if not isVehicleMenuOpen() then
+            status("Mo menu xe...")
+            click(P(pg, "MainUI", "MainFrame", "Menu", "Vehicle"))
+            waitFor(isVehicleMenuOpen, 6)
         end
-    end, 20)
+        task.wait(1.5) -- chờ danh sách xe + nút Spawn nạp xong
+
+        if VEHICLE_NAME ~= "" then
+            local list = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "ListPane", "VehicleList")
+            local veh = list and list:FindFirstChild(VEHICLE_NAME)
+            if veh then click(veh) task.wait(0.8) end
+        end
+
+        -- 2) chờ nút Spawn hiện thật rồi bấm
+        local spawnBtn = waitFor(findSpawnBtn, 8)
+        if spawnBtn then
+            status("Click Spawn (" .. attempt .. ")...")
+            click(spawnBtn)
+            -- 3) chờ xe xuất hiện; không có thì vòng lại bấm tiếp
+            local r = waitFor(function()
+                local c, s = findCar()
+                if c and s then return {c, s} end
+            end, 8)
+            if r then
+                print("   ✅ Xe đã spawn:", r[1]:GetFullName())
+                return r
+            end
+        end
+        task.wait(1)
+    end
+    return nil
 end
 
 local function sit(seat)
