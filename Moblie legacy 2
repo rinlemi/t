@@ -13,8 +13,6 @@ end)
 
 local Players    = game:GetService("Players")
 local RS         = game:GetService("RunService")
-local VIM        = game:GetService("VirtualInputManager")
-local GuiService = game:GetService("GuiService")
 local lp         = Players.LocalPlayer
 local pg         = lp:WaitForChild("PlayerGui")
 
@@ -386,35 +384,6 @@ local function click(obj)
     return true
 end
 
--- UI có THẬT SỰ đang hiện trên màn hình không (không chỉ Visible = true)
-local function uiVisible(o)
-    if not (o and o.Parent) then return false end
-    if not shown(o) then return false end
-    if o:IsA("GuiObject") then
-        local s, p = o.AbsoluteSize, o.AbsolutePosition
-        local vp = workspace.CurrentCamera.ViewportSize
-        if s.X < 5 or s.Y < 5 then return false end
-        if p.X + s.X < 0 or p.Y + s.Y < 0 or p.X > vp.X or p.Y > vp.Y then return false end
-    end
-    return true
-end
-
--- click chuột/chạm thật, dùng khi bắn signal không ăn (bọc pcall nên không gây lỗi trên mobile)
-local function clickReal(obj)
-    if not obj then return false end
-    local t = obj:IsA("GuiButton") and obj or obj:FindFirstChildWhichIsA("GuiButton", true) or obj
-    if not (t and t:IsA("GuiObject") and t.AbsoluteSize.X > 0) then return false end
-    local c = t.AbsolutePosition + t.AbsoluteSize / 2 + GuiService:GetGuiInset()
-    pcall(function()
-        VIM:SendMouseMoveEvent(c.X, c.Y, game)
-        task.wait(0.08)
-        VIM:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 1)
-        task.wait(0.06)
-        VIM:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 1)
-    end)
-    return true
-end
-
 local function rnd(a, b) return a + math.random() * (b - a) end
 
 local lastLapSpeed
@@ -616,71 +585,26 @@ local function waitFor(fn, timeout)
 end
 
 local function isVehicleMenuOpen()
-    local sp = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "Hero", "Acts", "Spawn")
-    if sp then return uiVisible(sp) end
     local selV = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle")
-    return selV ~= nil and uiVisible(selV)
-end
-
--- chờ game load xong UI và UpdateLog đã đóng
-local function waitUiReady()
-    local t = os.clock()
-    while running and os.clock() - t < 30 do
-        local log = pg:FindFirstChild("UpdateLogUI")
-        local logOpen = log and log:IsA("ScreenGui") and log.Enabled
-        local btn = P(pg, "MainUI", "MainFrame", "Menu", "Vehicle")
-        if btn and uiVisible(btn) and not logOpen then
-            task.wait(1.5)   -- chờ hiệu ứng UI xong
-            return true
-        end
-        task.wait(0.5)
-    end
-    return false
-end
-
--- mở menu xe, kiểm tra thật, thử lại nhiều lần
-local function openVehicleMenu()
-    for attempt = 1, 5 do
-        if not running then return false end
-        if isVehicleMenuOpen() then return true end
-        local btn = P(pg, "MainUI", "MainFrame", "Menu", "Vehicle")
-        if not btn then
-            status("Cho UI menu xe...")
-            task.wait(1)
-        else
-            status("Mo menu xe (lan " .. attempt .. ")...")
-            click(btn)
-            local t = os.clock()
-            while os.clock() - t < 2.5 do
-                if isVehicleMenuOpen() then break end
-                task.wait(0.2)
-            end
-            if not isVehicleMenuOpen() then
-                clickReal(btn)   -- signal không ăn → bấm thật
-                t = os.clock()
-                while os.clock() - t < 2.5 do
-                    if isVehicleMenuOpen() then break end
-                    task.wait(0.2)
-                end
-            end
-            if isVehicleMenuOpen() then
-                task.wait(0.6)
-                return true
-            end
-        end
-    end
-    return false
+    return selV and shown(selV)
 end
 
 local function spawnCar()
-    if not waitUiReady() then
-        print("   ⚠️ UI chưa sẵn sàng sau 30s")
-        return nil
-    end
-
-    if not openVehicleMenu() then
-        print("   ❌ Không mở được menu xe")
-        return nil
+    if not isVehicleMenuOpen() then
+        status("Mo menu xe...")
+        local menuVehicle = P(pg, "MainUI", "MainFrame", "Menu", "Vehicle")
+        if menuVehicle then
+            click(menuVehicle)
+            local t = os.clock()
+            while os.clock() - t < 5 do
+                if isVehicleMenuOpen() then break end
+                task.wait(0.25)
+            end
+            task.wait(0.5)
+        else
+            print("   ⚠️ Không tìm thấy Menu.Vehicle")
+            return nil
+        end
     end
 
     if VEHICLE_NAME ~= "" then
@@ -695,54 +619,42 @@ local function spawnCar()
         end
     end
 
-    -- tìm nút Spawn và chờ nó hiện thật
-    local function findSpawn()
-        local b = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "Hero", "Acts", "Spawn")
-        if b then return b end
+    status("Click Spawn...")
+    task.wait(0.3)
+
+    local spawnBtn = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle", "Hero", "Acts", "Spawn")
+    if not spawnBtn then
         local selV = P(pg, "MainUI", "MainFrame", "Selected", "Vehicle")
         if selV then
             for _, v in ipairs(selV:GetDescendants()) do
                 if v:IsA("GuiButton") and v.Visible and v.AbsoluteSize.X > 20 then
                     local n = v.Name:lower()
                     local t = (v:IsA("TextButton") and v.Text or ""):lower()
-                    if n:find("spawn") or t:find("spawn") then return v end
+                    if n:find("spawn") or t:find("spawn") then
+                        spawnBtn = v
+                        break
+                    end
                 end
             end
         end
     end
 
-    local spawnBtn
-    local tw = os.clock()
-    while running and os.clock() - tw < 6 do
-        spawnBtn = findSpawn()
-        if spawnBtn and uiVisible(spawnBtn) then break end
-        task.wait(0.3)
-    end
-    if not (spawnBtn and uiVisible(spawnBtn)) then
-        print("   ❌ Không thấy nút Spawn hiện")
+    if not spawnBtn then
+        print("   ❌ Không tìm thấy nút Spawn")
         return nil
     end
 
-    status("Click Spawn...")
     click(spawnBtn)
     status("Cho xe spawn...")
     task.wait(2)
 
-    local function carReady()
+    return waitFor(function()
         local c, s = findCar()
         if c then
             print("   ✅ Xe đã spawn:", c:GetFullName())
             return {c, s}
         end
-    end
-
-    local r = waitFor(carReady, 8)
-    if r then return r end
-
-    -- chưa có xe: bấm Spawn lại bằng click thật
-    print("   ⚠️ Chưa thấy xe, bấm Spawn lại")
-    clickReal(spawnBtn)
-    return waitFor(carReady, 12)
+    end, 20)
 end
 
 local function sit(seat)
@@ -1559,7 +1471,9 @@ task.delay(3, function()
 end)
 
 -- ===================== TU DONG DONG UPDATELOG =====================
--- VIM + GuiService da khai bao o dau file (truoc spawnCar), khong khai bao lai.
+local GuiService = game:GetService("GuiService")
+local VIM = game:GetService("VirtualInputManager")
+
 local function closeUpdateLog()
     local ui = pg:FindFirstChild("UpdateLogUI")
     if not (ui and ui:IsA("ScreenGui") and ui.Enabled) then return false end
@@ -1614,6 +1528,7 @@ task.spawn(function()
         task.wait(10)
     end
 end)
+
 -- ===================== AUTO START + WATCHDOG =====================
 local IDLE_LIMIT   = 120   -- đứng im quá bấy nhiêu giây thì coi là lỗi
 local userStopped  = false
@@ -1705,9 +1620,25 @@ task.spawn(function()
     end
 end)
 
--- Tự chạy khi load script
-task.delay(2, function()
-    if not userStopped then startLoop() end
+-- Tự chạy khi load script: chờ game/UI load xong rồi mới chạy
+local STARTUP_DELAY = 20
+task.spawn(function()
+    local t0 = os.clock()
+    while alive() and os.clock() - t0 < STARTUP_DELAY do
+        if userStopped then return end
+        status(string.format("Cho game load: %ds", math.ceil(STARTUP_DELAY - (os.clock() - t0))))
+        task.wait(0.5)
+    end
+    -- nếu bảng UpdateLog còn hiện thì chờ thêm tối đa 15s cho nó đóng
+    local t1 = os.clock()
+    while alive() and os.clock() - t1 < 15 do
+        local ui = pg:FindFirstChild("UpdateLogUI")
+        if not (ui and ui:IsA("ScreenGui") and ui.Enabled) then break end
+        status("Cho dong UpdateLog...")
+        task.wait(0.5)
+    end
+    task.wait(2)
+    if alive() and not userStopped then startLoop() end
 end)
 
 -- ===================== BUOC 3: GHI LOG RAM + TU REJOIN =====================
