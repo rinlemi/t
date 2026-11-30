@@ -1471,17 +1471,49 @@ task.delay(3, function()
 end)
 
 -- ===================== TU DONG DONG UPDATELOG =====================
+local GuiService = game:GetService("GuiService")
+local VIM = game:GetService("VirtualInputManager")
+
 local function closeUpdateLog()
+    local ui = pg:FindFirstChild("UpdateLogUI")
+    if not (ui and ui:IsA("ScreenGui") and ui.Enabled) then return false end
     local btn = P(pg, "UpdateLogUI", "MainFrame", "Footer", "Close")
-    if btn and shown(btn) then
-        click(btn)
-        return true
+    if not btn then return false end
+
+    -- 1) bắn từng kết nối, mỗi cái pcall riêng
+    pcall(function()
+        for _, c in ipairs(getconnections(btn.MouseButton1Click)) do
+            pcall(function() c:Fire() end)
+            pcall(function() c.Function() end)
+        end
+    end)
+    task.wait(0.5)
+    if not ui.Enabled or not shown(btn) then return true end
+
+    -- 2) vẫn chưa đóng: bấm thật vào giữa nút
+    if btn.AbsoluteSize.X > 0 then
+        local inset = GuiService:GetGuiInset()
+        local x = btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2 + inset.X
+        local y = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2 + inset.Y
+        pcall(function()
+            VIM:SendMouseMoveEvent(x, y, game)
+            task.wait(0.1)
+            VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+            task.wait(0.06)
+            VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        end)
+        task.wait(0.5)
     end
-    return false
+
+    -- 3) cuối cùng mới tắt thẳng bảng
+    if ui.Enabled and shown(btn) then
+        ui.Enabled = false
+    end
+    return true
 end
 
 task.spawn(function()
-    -- Phần đầu: sau rejoin, kiểm tra dày trong 60 giây
+    -- 60 giây đầu sau rejoin: kiểm tra dày
     local t0 = os.clock()
     while alive() and os.clock() - t0 < 60 do
         if closeUpdateLog() then
@@ -1490,13 +1522,12 @@ task.spawn(function()
             task.wait(0.5)
         end
     end
-    -- Về sau: kiểm tra thưa phòng khi bảng hiện lại
+    -- về sau: kiểm tra thưa phòng khi bảng hiện lại
     while alive() do
         closeUpdateLog()
         task.wait(10)
     end
 end)
-
 -- ===================== AUTO START + WATCHDOG =====================
 local IDLE_LIMIT   = 120   -- đứng im quá bấy nhiêu giây thì coi là lỗi
 local userStopped  = false
