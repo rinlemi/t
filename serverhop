@@ -1,0 +1,164 @@
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local lp = Players.LocalPlayer
+
+local PlaceId = game.PlaceId
+local MinPlayers = 1
+local MaxPlayers = 2 -- Số người chơi tối đa (1 đến 2 người)
+
+local isHopping = false
+
+-- ===== TẠO UI NHỎ =====
+local parent = (gethui and gethui()) or game:GetService("CoreGui")
+local gui = Instance.new("ScreenGui")
+gui.Name = "HopServerUI"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 999
+gui.Parent = parent
+
+local frame = Instance.new("Frame", gui)
+frame.Size = UDim2.new(0, 200, 0, 115) -- Tăng chiều cao lên 115 để chứa thêm 1 nút
+frame.Position = UDim2.new(0, 10, 0, 100)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+frame.BorderSizePixel = 0
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel", frame)
+title.Size = UDim2.new(1, 0, 0, 24)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 12
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Text = "AUTO HOP & TP"
+
+local status = Instance.new("TextLabel", frame)
+status.Size = UDim2.new(1, -10, 0, 20)
+status.Position = UDim2.new(0, 5, 0, 25)
+status.BackgroundTransparency = 1
+status.Font = Enum.Font.Gotham
+status.TextSize = 11
+status.TextColor3 = Color3.fromRGB(200, 200, 200)
+status.Text = "Đang chờ..."
+
+local btn = Instance.new("TextButton", frame)
+btn.Size = UDim2.new(1, -10, 0, 24)
+btn.Position = UDim2.new(0, 5, 0, 50)
+btn.BackgroundColor3 = Color3.fromRGB(40, 150, 70)
+btn.Font = Enum.Font.GothamBold
+btn.TextSize = 12
+btn.TextColor3 = Color3.new(1, 1, 1)
+btn.Text = "BẮT ĐẦU HOP"
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+-- ===== NÚT TP ĐẾN NPC =====
+local btnTP = Instance.new("TextButton", frame)
+btnTP.Size = UDim2.new(1, -10, 0, 24)
+btnTP.Position = UDim2.new(0, 5, 0, 80)
+btnTP.BackgroundColor3 = Color3.fromRGB(50, 100, 200)
+btnTP.Font = Enum.Font.GothamBold
+btnTP.TextSize = 12
+btnTP.TextColor3 = Color3.new(1, 1, 1)
+btnTP.Text = "TP ĐẾN SPIRIT_USER"
+Instance.new("UICorner", btnTP).CornerRadius = UDim.new(0, 6)
+
+btnTP.MouseButton1Click:Connect(function()
+    local target = workspace:FindFirstChild("spirit_user")
+    if target and target:FindFirstChild("HumanoidRootPart") then
+        local myChar = lp.Character
+        local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+        if myRoot then
+            -- Dịch chuyển nhân vật đến vị trí NPC (cộng thêm 3 stud trục Y để đứng lên trên)
+            myRoot.CFrame = target.HumanoidRootPart.CFrame + Vector3.new(0, 3, 0)
+            status.Text = "Đã TP tới spirit_user!"
+        end
+    else
+        status.Text = "Không tìm thấy spirit_user!"
+    end
+end)
+
+-- Hàm lấy danh sách server
+local function getServers()
+    local url = "https://games.roblox.com/v1/games/" .. tostring(PlaceId) .. "/servers/Public?sortOrder=Asc&limit=100"
+    local success, response = pcall(function()
+        return HttpService:JSONDecode(game:HttpGet(url))
+    end)
+    
+    if success and response and response.data then
+        return response.data
+    end
+    return {}
+end
+
+-- Hàm tìm server ít người
+local function findLowPlayerServer()
+    status.Text = "Đang quét server..."
+    local servers = getServers()
+    local validServers = {}
+
+    for _, server in ipairs(servers) do
+        local playing = server.playing
+        local maxPlayers = server.maxPlayers
+        
+        -- Kiểm tra server có từ 1 đến 2 người (và chưa full)
+        if playing >= MinPlayers and playing <= MaxPlayers and playing < maxPlayers then
+            table.insert(validServers, server)
+        end
+    end
+
+    if #validServers > 0 then
+        -- Chọn ngẫu nhiên 1 server trong danh sách tìm được để tránh bị kẹt
+        local randomIndex = math.random(1, #validServers)
+        return validServers[randomIndex]
+    end
+
+    return nil
+end
+
+-- Vòng lặp Hop
+local function startHop()
+    if isHopping then return end
+    isHopping = true
+    btn.Text = "ĐANG HOP..."
+    btn.BackgroundColor3 = Color3.fromRGB(170, 60, 60)
+    
+    task.spawn(function()
+        while isHopping do
+            local targetServer = findLowPlayerServer()
+            
+            if targetServer then
+                status.Text = "Tìm thấy: " .. targetServer.playing .. " người. Đang vào..."
+                task.wait(1)
+                
+                -- Thực hiện Teleport
+                local teleportSuccess, err = pcall(function()
+                    TeleportService:TeleportToPlaceInstance(PlaceId, targetServer.id, lp)
+                end)
+                
+                if teleportSuccess then
+                    isHopping = false -- Dừng vòng lặp nếu teleport thành công
+                    break
+                else
+                    status.Text = "Lỗi teleport, thử lại..."
+                    task.wait(2)
+                end
+            else
+                status.Text = "Không có server 1-2 người. Đang chờ..."
+                task.wait(3) -- Chờ 3 giây rồi quét lại
+            end
+        end
+    end)
+end
+
+btn.MouseButton1Click:Connect(function()
+    if isHopping then
+        isHopping = false
+        btn.Text = "BẮT ĐẦU HOP"
+        btn.BackgroundColor3 = Color3.fromRGB(40, 150, 70)
+        status.Text = "Đã dừng."
+    else
+        startHop()
+    end
+end)
+
+print("[HopServer] Đã tải xong UI, hãy bấm nút trên màn hình.")
