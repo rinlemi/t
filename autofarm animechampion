@@ -1,0 +1,483 @@
+if not game:IsLoaded() then game.Loaded:Wait() end
+local Players      = game:GetService("Players")
+local RS           = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local HttpService  = game:GetService("HttpService")
+local UIS          = game:GetService("UserInputService")
+local lp = Players.LocalPlayer
+
+local env = (getgenv and getgenv()) or _G
+env.NpcGen = (env.NpcGen or 0) + 1
+local myGen = env.NpcGen
+local function alive() return env.NpcGen == myGen end
+pcall(function()
+    local o = ((gethui and gethui()) or game:GetService("CoreGui")):FindFirstChild("NpcTweenUI")
+    if o then o:Destroy() end
+end)
+
+-- ===== CẤU HÌNH =====
+local TWEEN_SPEED  = 300              -- stud/giây
+local HOVER        = Vector3.new(0, 4, 0)  -- đứng lệch so với NPC
+local FOLLOW_DIST  = 18               -- NPC chạy xa hơn mức này thì tween đuổi theo
+local KILL_TIMEOUT = 90               -- quá bấy nhiêu giây chưa chết thì sang tên kế
+local LOST_DIST    = 80               -- biến mất khi bạn cách xa hơn mức này = không tính là chết
+local SCAN_EVERY   = 4
+local CFG          = "NpcTween_Config.json"
+
+-- BƯỚC 1: Thêm biến cấu hình rương
+local CHEST_RANGE = 400   -- chỉ lấy rương trong bán kính này
+local chestOn = false
+local chestDone = setmetatable({}, {__mode = "k"})
+
+local selected, isSel = {}, {}
+local running, kills = false, 0
+local lastPos = {}
+
+pcall(function()
+    if isfile and isfile(CFG) then
+        local d = HttpService:JSONDecode(readfile(CFG))
+        if type(d.selected) == "table" then
+            for _, n in ipairs(d.selected) do
+                if type(n) == "string" and not isSel[n] then selected[#selected + 1] = n; isSel[n] = true end
+            end
+        end
+        if type(d.speed) == "number" then TWEEN_SPEED = math.clamp(d.speed, 50, 2000) end
+    end
+end)
+local function save()
+    pcall(function()
+        if writefile then writefile(CFG, HttpService:JSONEncode({selected = selected, speed = TWEEN_SPEED})) end
+    end)
+end
+
+-- ===== UI =====
+local parent = (gethui and gethui()) or game:GetService("CoreGui")
+local gui = Instance.new("ScreenGui")
+gui.Name, gui.ResetOnSpawn, gui.DisplayOrder = "NpcTweenUI", false, 999
+if not pcall(function() gui.Parent = parent end) or not gui.Parent then
+    gui.Parent = lp:WaitForChild("PlayerGui")
+end
+
+local panel = Instance.new("Frame", gui)
+panel.Size = UDim2.new(0, 240, 0, 375) -- Đã tăng chiều cao lên 375
+panel.Position = UDim2.new(0, 10, 0.25, 0)
+panel.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+panel.BackgroundTransparency = 0.1
+panel.BorderSizePixel = 0
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 8)
+
+local title = Instance.new("TextLabel", panel)
+title.Size = UDim2.new(1, 0, 0, 26)
+title.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+title.BorderSizePixel = 0
+title.Font, title.TextSize, title.TextColor3 = Enum.Font.GothamBold, 13, Color3.new(1, 1, 1)
+title.Text = "NPC TWEEN"
+Instance.new("UICorner", title).CornerRadius = UDim.new(0, 8)
+
+local body = Instance.new("Frame", panel)
+body.Size = UDim2.new(1, 0, 1, -26)
+body.Position = UDim2.new(0, 0, 0, 26)
+body.BackgroundTransparency = 1
+
+local minBtn = Instance.new("TextButton", title)
+minBtn.Size = UDim2.new(0, 26, 0, 26)
+minBtn.Position = UDim2.new(1, -26, 0, 0)
+minBtn.BackgroundTransparency = 1
+minBtn.Font, minBtn.TextSize, minBtn.TextColor3 = Enum.Font.GothamBold, 16, Color3.new(1, 1, 1)
+minBtn.Text = "–"
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    body.Visible = not minimized
+    panel.Size = minimized and UDim2.new(0, 240, 0, 26) or UDim2.new(0, 240, 0, 375) -- Đã tăng chiều cao
+    minBtn.Text = minimized and "+" or "–"
+end)
+
+local dragging, dragStart, startPos
+title.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        dragging, dragStart, startPos = true, i.Position, panel.Position
+        i.Changed:Connect(function() if i.UserInputState == Enum.UserInputState.End then dragging = false end end)
+    end
+end)
+UIS.InputChanged:Connect(function(i)
+    if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dragStart
+        panel.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end)
+
+local function mkLabel(y)
+    local l = Instance.new("TextLabel", body)
+    l.Size = UDim2.new(1, -12, 0, 16)
+    l.Position = UDim2.new(0, 6, 0, y)
+    l.BackgroundTransparency = 1
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Font, l.TextSize, l.TextColor3 = Enum.Font.Gotham, 11, Color3.new(1, 1, 1)
+    l.TextTruncate = Enum.TextTruncate.AtEnd
+    return l
+end
+local lbStatus, lbKills = mkLabel(4), mkLabel(22)
+lbStatus.Text, lbKills.Text = "San sang", "Da ha: 0"
+local function setStatus(t) lbStatus.Text = t end
+
+local list = Instance.new("ScrollingFrame", body)
+list.Position = UDim2.new(0, 6, 0, 42)
+list.Size = UDim2.new(1, -12, 0, 190)
+list.BackgroundColor3 = Color3.fromRGB(32, 32, 32)
+list.BorderSizePixel = 0
+list.ScrollBarThickness = 4
+list.CanvasSize = UDim2.new(0, 0, 0, 0)
+list.AutomaticCanvasSize = Enum.AutomaticSize.Y
+Instance.new("UICorner", list).CornerRadius = UDim.new(0, 6)
+local layout = Instance.new("UIListLayout", list)
+layout.Padding = UDim.new(0, 2)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+local function mkBtn(x, w, y, text, color)
+    local b = Instance.new("TextButton", body)
+    b.Position = UDim2.new(x, x == 0 and 6 or 3, 0, y)
+    b.Size = UDim2.new(w, -9, 0, 26)
+    b.BackgroundColor3 = color
+    b.BorderSizePixel = 0
+    b.Font, b.TextSize, b.TextColor3 = Enum.Font.GothamBold, 11, Color3.new(1, 1, 1)
+    b.Text = text
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+local btnRun   = mkBtn(0, 0.5, 238, "START", Color3.fromRGB(40, 150, 70))
+local btnClear = mkBtn(0.5, 0.5, 238, "BO CHON HET", Color3.fromRGB(90, 90, 90))
+
+-- BƯỚC 4: Thêm nút Bật/Tắt Mở Rương
+local btnChest = mkBtn(0, 1, 302, "MO RUONG: TAT", Color3.fromRGB(70, 70, 90))
+btnChest.MouseButton1Click:Connect(function()
+    chestOn = not chestOn
+    btnChest.Text = chestOn and "MO RUONG: BAT" or "MO RUONG: TAT"
+    btnChest.BackgroundColor3 = chestOn and Color3.fromRGB(50, 150, 80) or Color3.fromRGB(70, 70, 90)
+end)
+
+local speedBox = Instance.new("TextBox", body)
+speedBox.Position = UDim2.new(0, 6, 0, 270)
+speedBox.Size = UDim2.new(1, -12, 0, 26)
+speedBox.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+speedBox.BorderSizePixel = 0
+speedBox.Font, speedBox.TextSize, speedBox.TextColor3 = Enum.Font.Gotham, 11, Color3.new(1, 1, 1)
+speedBox.PlaceholderText = "Toc do tween (Enter)"
+speedBox.ClearTextOnFocus = false
+speedBox.Text = tostring(TWEEN_SPEED)
+Instance.new("UICorner", speedBox).CornerRadius = UDim.new(0, 6)
+speedBox.FocusLost:Connect(function()
+    local n = tonumber(speedBox.Text)
+    if n then TWEEN_SPEED = math.clamp(n, 50, 2000); save() end
+    speedBox.Text = tostring(TWEEN_SPEED)
+end)
+
+-- ===== NPC =====
+local function isNpc(m)
+    return m:IsA("Model") and m.Name ~= lp.Name
+        and not Players:GetPlayerFromCharacter(m)
+        and m:FindFirstChildOfClass("Humanoid") ~= nil
+        and m:FindFirstChild("HumanoidRootPart") ~= nil
+end
+
+local function scan()
+    local counts = {}
+    for _, m in ipairs(workspace:GetChildren()) do
+        if isNpc(m) then
+            counts[m.Name] = (counts[m.Name] or 0) + 1
+            lastPos[m.Name] = m.HumanoidRootPart.Position
+        end
+    end
+    return counts
+end
+
+local function myRoot()
+    local c = lp.Character
+    return c and c:FindFirstChild("HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function nearestOf(name)
+    local root = myRoot()
+    if not root then return end
+    local best, bd
+    for _, m in ipairs(workspace:GetChildren()) do
+        if m.Name == name and isNpc(m) then
+            local d = (m.HumanoidRootPart.Position - root.Position).Magnitude
+            if not bd or d < bd then best, bd = m, d end
+        end
+    end
+    return best
+end
+
+-- ===== ATTACK BẰNG CÁCH BẤM NÚT TRÊN UI (CHUẨN XÁC 100%) =====
+local function getTile()
+    local ok, t = pcall(function()
+        return lp.PlayerGui.HUD.Hotbar.Bottom.ChampionBar.Trailing.AutoAttackButton.Scaled.Switch.Button.Tile
+    end)
+    return ok and t or nil
+end
+
+local function isAttackOn()
+    local t = getTile()
+    if not t then return nil end
+    return t.SwitchRing.Visible
+end
+
+local function pressT()
+    local ok, b = pcall(function()
+        return lp.PlayerGui.HUD.Hotbar.Bottom.ChampionBar.Trailing.AutoAttackButton.Scaled.HitArea.Button
+    end)
+    if ok and b then
+        pcall(function()
+            for _, c in ipairs(getconnections(b.MouseButton1Click)) do c:Fire() end
+            for _, c in ipairs(getconnections(b.Activated)) do c:Fire() end
+        end)
+    end
+end
+
+local function setAttack(want)
+    for _ = 1, 4 do
+        local cur = isAttackOn()
+        if cur == nil or cur == want then return end
+        pressT()
+        task.wait(0.35)
+    end
+end
+
+local function tweenTo(pos)
+    local root, hum = myRoot()
+    if not root or not hum or hum.Health <= 0 then return false end
+    local dist = (pos - root.Position).Magnitude
+    if dist < 4 then return true end
+    pcall(function()
+        hum:ChangeState(Enum.HumanoidStateType.Physics)
+        root.AssemblyLinearVelocity = Vector3.zero
+    end)
+    local rot = root.CFrame - root.CFrame.Position
+    local tw = TweenService:Create(root, TweenInfo.new(dist / TWEEN_SPEED, Enum.EasingStyle.Linear),
+        {CFrame = CFrame.new(pos) * rot})
+    local done = false
+    local c1 = tw.Completed:Connect(function() done = true end)
+    local c2 = RS.Heartbeat:Connect(function()
+        if root.Parent then root.AssemblyLinearVelocity = Vector3.zero end
+    end)
+    tw:Play()
+    while not done do
+        if not running or not alive() or not root.Parent or hum.Health <= 0 then tw:Cancel() break end
+        task.wait(0.05)
+    end
+    c1:Disconnect(); c2:Disconnect()
+    pcall(function()
+        root.AssemblyLinearVelocity = Vector3.zero
+        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+    end)
+    return done
+end
+
+-- BƯỚC 2: Thêm hàm tìm và mở rương
+local function findChest()
+    local root = myRoot()
+    if not root then return end
+    local maps = workspace:FindFirstChild("Maps")
+    if not maps then return end
+    local best, bd
+    for _, d in ipairs(maps:GetDescendants()) do
+        if d:IsA("ProximityPrompt") and d.Enabled and d.Parent and d.Parent.Name == "RootPart" then
+            local m = d.Parent.Parent
+            if m and m.Name:lower():find("chest") and not chestDone[m] then
+                local dist = (d.Parent.Position - root.Position).Magnitude
+                if dist <= CHEST_RANGE and (not bd or dist < bd) then best, bd = d, dist end
+            end
+        end
+    end
+    return best
+end
+
+local function openChests()
+    if not chestOn then return end
+    local pp = findChest()
+    while pp and running and alive() do
+        local m = pp.Parent.Parent
+        setAttack(false)
+        setStatus("Mo ruong: " .. m.Name)
+        tweenTo(pp.Parent.Position + Vector3.new(0, 3, 0))
+        task.wait(0.4)
+        for _ = 1, 3 do
+            if fireproximityprompt then pcall(fireproximityprompt, pp) end
+            task.wait(math.max(pp.HoldDuration, 0.3) + 0.4)
+            if not pp.Parent or not pp.Enabled then break end
+        end
+        chestDone[m] = true
+        pp = findChest()
+    end
+end
+
+-- đánh 1 tên NPC: tới gần, bám theo, canh model bị xóa
+local function hunt(name)
+    local target = nearestOf(name)
+    if not target then
+        local p = lastPos[name]
+        if p then
+            setStatus("Chua thay " .. name .. ", bay toi cho cu...")
+            tweenTo(p + HOVER)
+            target = nearestOf(name)
+        end
+        if not target then
+            setStatus(name .. ": khong co, bo qua")
+            task.wait(1)
+            return
+        end
+    end
+
+    setStatus("Dang danh: " .. name)
+
+    local hrp0 = target:FindFirstChild("HumanoidRootPart")
+    local root0 = myRoot()
+    if hrp0 and root0 and (hrp0.Position - root0.Position).Magnitude > FOLLOW_DIST then
+        tweenTo(hrp0.Position + HOVER)
+    end
+    if running and alive() then
+        task.wait(0.5)
+        setAttack(true)
+    end
+
+    local t0 = os.clock()
+    local lastEnsure = 0
+    while running and alive() and os.clock() - t0 < KILL_TIMEOUT do
+        if not target.Parent then break end
+        local hrp = target:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            lastPos[name] = hrp.Position
+            local root = myRoot()
+            if root and (hrp.Position - root.Position).Magnitude > FOLLOW_DIST then
+                tweenTo(hrp.Position + HOVER)
+            end
+        end
+
+        if os.clock() - lastEnsure > 3 then
+            lastEnsure = os.clock()
+            setAttack(true)
+        end
+
+        task.wait(0.15)
+    end
+
+    setAttack(false)
+
+    if not running or not alive() then return end
+
+    -- BƯỚC 3: Gọi openChests() khi hạ boss
+    if running and alive() and not target.Parent then
+        task.wait(1)          -- chờ rương rơi
+        openChests()
+    end
+
+    if not target.Parent then
+        local root = myRoot()
+        local d = root and lastPos[name] and (lastPos[name] - root.Position).Magnitude or 0
+        if d <= LOST_DIST then
+            kills += 1
+            lbKills.Text = "Da ha: " .. kills
+            setStatus(name .. " chet -> tiep")
+        else
+            setStatus(name .. " bien mat khi dang xa (stream), tim lai")
+        end
+    else
+        setStatus(name .. ": het " .. KILL_TIMEOUT .. "s chua chet -> tiep")
+    end
+    task.wait(0.3)
+end
+
+local function runLoop()
+    while running and alive() do
+        if #selected == 0 then
+            setStatus("Chua chon NPC nao")
+            task.wait(1)
+        else
+            for _, name in ipairs(table.clone(selected)) do
+                if not running or not alive() then break end
+                hunt(name)
+            end
+        end
+        task.wait(0.2)
+    end
+    
+    setAttack(false)
+    
+    running = false
+    btnRun.Text, btnRun.BackgroundColor3 = "START", Color3.fromRGB(40, 150, 70)
+    setStatus("Da dung")
+end
+
+-- ===== DANH SÁCH =====
+local rows = {}
+local function orderOf(name)
+    for i, n in ipairs(selected) do if n == name then return i end end
+end
+
+local function updateRows(counts)
+    local names = {}
+    for n in pairs(counts) do names[#names + 1] = n end
+    for _, n in ipairs(selected) do if not counts[n] then names[#names + 1] = n end end
+    table.sort(names)
+
+    local want = {}
+    for i, n in ipairs(names) do want[n] = i end
+    for n, row in pairs(rows) do
+        if not want[n] then row:Destroy(); rows[n] = nil end
+    end
+    for i, n in ipairs(names) do
+        local row = rows[n]
+        if not row then
+            row = Instance.new("TextButton", list)
+            row.Size = UDim2.new(1, -6, 0, 24)
+            row.BorderSizePixel = 0
+            row.Font, row.TextSize, row.TextColor3 = Enum.Font.Gotham, 11, Color3.new(1, 1, 1)
+            row.TextXAlignment = Enum.TextXAlignment.Left
+            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
+            row.MouseButton1Click:Connect(function()
+                if isSel[n] then
+                    isSel[n] = nil
+                    for k, v in ipairs(selected) do if v == n then table.remove(selected, k) break end end
+                else
+                    isSel[n] = true
+                    selected[#selected + 1] = n
+                end
+                save()
+                updateRows(scan())
+            end)
+            rows[n] = row
+        end
+        row.LayoutOrder = i
+        local o = orderOf(n)
+        local c = counts[n] or 0
+        row.Text = (o and ("  [" .. o .. "] ") or "  [ ] ") .. n .. "  (x" .. c .. ")"
+        row.BackgroundColor3 = o and Color3.fromRGB(40, 120, 70) or Color3.fromRGB(55, 55, 55)
+        row.TextTransparency = c == 0 and 0.5 or 0
+    end
+end
+
+btnRun.MouseButton1Click:Connect(function()
+    if running then
+        running = false
+        setStatus("Dang dung...")
+    else
+        running = true
+        btnRun.Text, btnRun.BackgroundColor3 = "STOP", Color3.fromRGB(170, 60, 60)
+        task.spawn(runLoop)
+    end
+end)
+btnClear.MouseButton1Click:Connect(function()
+    selected, isSel = {}, {}
+    save()
+    updateRows(scan())
+end)
+
+task.spawn(function()
+    while alive() do
+        pcall(function() updateRows(scan()) end)
+        task.wait(SCAN_EVERY)
+    end
+end)
+
+print("[NpcTween] San sang")
