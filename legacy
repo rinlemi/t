@@ -6,7 +6,7 @@ local lp         = Players.LocalPlayer
 local pg         = lp:WaitForChild("PlayerGui")
 
 local FILE       = "race_path.lua"
-local SPEED      = 320
+local SPEED      = 360
 local MAX_SAFE_SPEED = 350
 
 local SPEED_RANDOM   = false
